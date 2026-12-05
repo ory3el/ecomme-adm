@@ -30,14 +30,37 @@ function route() {
   (routes[r] || dashboard)();
 }
 async function dashboard() {
-  const v = $('#view'); v.replaceChildren(h('div', { className: 'grid' }, ...Array(6).fill().map(() => h('div', { className: 'skel' }))));
+  const v = $('#view');
+  v.replaceChildren(h('div', { className: 'grid' }, ...Array(6).fill().map(() => h('div', { className: 'skel' }))));
   const { data, error } = await sb.rpc('admin_dashboard_counts');
   if (error) return v.replaceChildren(h('p', { className: 'err', textContent: errMsg(error) }));
+
+  // A RPC de contadores pode não incluir produtos ativos em versões antigas.
+  // Nesse caso, reutiliza a mesma listagem administrativa para obter o total
+  // filtrado por status, sem carregar todos os produtos no navegador.
+  let productsActive = data.products_active;
+  if (productsActive == null && Admin.can('products.view')) {
+    const { data: productCounts, error: productCountError } = await sb.rpc('admin_list', {
+      p_kind: 'products',
+      p_status: 'active',
+      p_search: '',
+      p_limit: 1,
+      p_offset: 0
+    });
+    productsActive = productCountError ? '—' : (productCounts?.total ?? 0);
+  }
+  if (productsActive == null) productsActive = '—';
+
+  // Produtos Ativos fica imediatamente antes de Produtos Pausados, mantendo
+  // a ordem de leitura solicitada no grid do Dashboard.
   const cards = [['users', 'Usuários', '#users'], ['users_paused', 'Contas pausadas', '#users?s=paused'], ['stores_pending', 'Lojas pendentes', '#stores?s=pendente'],
-    ['stores_active', 'Lojas ativas', '#stores?s=ativa'], ['stores_suspended', 'Suspensas/rejeitadas', '#stores?s=suspensa'], ['products_paused', 'Produtos pausados', '#products?s=paused'],
+    ['stores_active', 'Lojas ativas', '#stores?s=ativa'], ['stores_suspended', 'Suspensas/rejeitadas', '#stores?s=suspensa'],
+    ['products_active', 'Produtos Ativos', '#products?s=active', productsActive], ['products_paused', 'Produtos pausados', '#products?s=paused'],
     ['product_reports_open', 'Denúncias abertas', '#reports?s=pending'], ['feedback_open', 'Feedbacks abertos', '#feedback?s=pending'], ['payouts_requested', 'Saques pendentes', '#payouts?s=requested']];
-  v.replaceChildren(h('div', { className: 'grid' }, ...cards.map(([k, l, href]) =>
-    h('a', { className: 'card', href: href || undefined }, h('b', { textContent: String(data[k] ?? 0) }), h('span', { textContent: l })))));
+  v.replaceChildren(h('div', { className: 'grid' }, ...cards.map(([k, l, href, count]) =>
+    h('a', { className: 'card', href: href || undefined },
+      h('b', { textContent: String(count ?? data[k] ?? 0) }),
+      h('span', { textContent: l })))));
   Admin.afterDashboard && Admin.afterDashboard(v);
 }
 function normalizeAdminStoreSlug(value) {
