@@ -189,11 +189,41 @@ async function stores() {
   let t;
   const load = async () => {
     box.replaceChildren(h('div', { className: 'skel' }));
-    const { data, error } = await sb.rpc('admin_list_stores', { p_status: sel.value || null, p_search: inp.value, p_limit: 50, p_offset: 0 });
-    if (error) return box.replaceChildren(h('p', { className: 'err', textContent: errMsg(error) }));
-    if (!data.rows.length) return box.replaceChildren(h('p', { className: 'muted', textContent: 'Nenhuma loja encontrada.' }));
+
+    // Existem lojas antigas com status "active" e lojas novas com "ativa".
+    // A opção visual "Ativas" precisa consultar as duas grafias para não
+    // esconder registros válidos que usam a nomenclatura legada.
+    const statusQueries = sel.value === 'ativa' ? ['ativa', 'active'] : [sel.value || null];
+    const responses = await Promise.all(statusQueries.map(p_status =>
+      sb.rpc('admin_list_stores', {
+        p_status,
+        p_search: inp.value,
+        p_limit: 50,
+        p_offset: 0
+      })
+    ));
+    const successful = responses.filter(result => !result.error);
+    if (!successful.length) {
+      const error = responses.find(result => result.error)?.error;
+      return box.replaceChildren(h('p', { className: 'err', textContent: errMsg(error) }));
+    }
+
+    let rows = successful.flatMap(result => Array.isArray(result.data?.rows) ? result.data.rows : []);
+    if (sel.value === 'ativa') {
+      rows = rows.filter(store => ['ativa', 'active'].includes(String(store.status || '').trim().toLowerCase()));
+    }
+
+    // A mesma loja pode aparecer nas duas consultas de status. Deduplica pelo
+    // ID e mantém o limite visual original de 50 resultados.
+    const uniqueRows = [...new Map(rows.map(store => [
+      String(store.id ?? store.loja_id ?? store.slug_url ?? `${store.nome_loja || ''}:${store.criado_em || ''}`),
+      store
+    ])).values()];
+    uniqueRows.sort((a, b) => new Date(b.criado_em || 0).getTime() - new Date(a.criado_em || 0).getTime());
+
+    if (!uniqueRows.length) return box.replaceChildren(h('p', { className: 'muted', textContent: 'Nenhuma loja encontrada.' }));
     box.replaceChildren(h('table', {}, h('tr', {}, ...['Loja', 'Status', 'Cidade', 'Cadastro'].map(x => h('th', { textContent: x }))),
-      ...data.rows.map(s => { const r = h('tr', { className: 'row' }, h('td', { textContent: s.nome_loja || '—' }), h('td', { textContent: s.status || 'pendente' }),
+      ...uniqueRows.slice(0, 50).map(s => { const r = h('tr', { className: 'row' }, h('td', { textContent: s.nome_loja || '—' }), h('td', { textContent: s.status || 'pendente' }),
         h('td', { textContent: [s.cidade, s.estado].filter(Boolean).join('/') }), h('td', { textContent: (s.criado_em || '').slice(0, 10) })); r.onclick = () => detail(s, load); return r; })));
   };
 
