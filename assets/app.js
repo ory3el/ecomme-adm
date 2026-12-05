@@ -49,15 +49,25 @@ function adminStoreSlugError(error) {
     forbidden: 'Apenas Gerentes podem alterar o @ de uma loja.',
     AUTH_REQUIRED: 'Sua sessão expirou. Entre novamente no painel.',
     STORE_CURRENT_SLUG_REQUIRED: 'Informe o @ atual da loja.',
-    STORE_NOT_FOUND: 'Não foi encontrada uma loja com esse @ atual.',
+    STORE_NOT_FOUND: 'Não foi encontrada uma loja com esse @ atual. Confira se digitou o @ atual sem espaços.',
     STORE_OWNER_NOT_FOUND: 'A loja não possui um proprietário válido para receber a notificação.',
+    STORE_OLD_SLUG_MISSING: 'A loja encontrada está sem slug atual cadastrado. Corrija o cadastro antes de alterá-lo.',
     STORE_SLUG_INVALID: 'O novo @ é inválido. Use de 3 a 40 caracteres, com letras minúsculas, números e hífens entre palavras.',
     STORE_SLUG_RESERVED: 'Esse @ é reservado pela Ecomme e não pode ser utilizado.',
     STORE_SLUG_UNAVAILABLE: 'Esse @ já está em uso ou reservado por outra loja.',
     STORE_SLUG_SAME: 'O novo @ precisa ser diferente do atual.'
   };
   const key = Object.keys(known).find(code => message.includes(code));
-  return key ? known[key] : errMsg(error);
+  if (key) return known[key];
+
+  // Mostra também código, detalhes e dica enviados pelo PostgreSQL/PostgREST.
+  // Isso evita mascarar erros de coluna, migração ausente ou schema cache.
+  const parts = [];
+  if (error?.code) parts.push(`Código: ${error.code}`);
+  if (message) parts.push(message);
+  if (error?.details) parts.push(`Detalhes: ${error.details}`);
+  if (error?.hint) parts.push(`Dica: ${error.hint}`);
+  return parts.join('\n') || 'Não foi possível alterar o @. Verifique a configuração do Supabase.';
 }
 function openAdminStoreSlugDialog(reload) {
   // A interface não bloqueia a abertura pelo valor de `me.role`, pois o
@@ -106,6 +116,7 @@ function openAdminStoreSlugDialog(reload) {
     }
     const { data, error } = response || {};
     if (error) {
+      msg.style.whiteSpace = 'pre-wrap';
       msg.textContent = adminStoreSlugError(error);
       submit.disabled = false;
       submit.textContent = 'Confirmar alteração';
@@ -114,11 +125,24 @@ function openAdminStoreSlugDialog(reload) {
       return;
     }
 
+    // Não presumir sucesso apenas porque a chamada RPC não retornou `error`.
+    // A função SQL deve confirmar explicitamente success=true.
+    if (!data || data.success !== true) {
+      msg.textContent = data?.message || 'O Supabase não confirmou a alteração do @. Nenhuma confirmação foi exibida.';
+      submit.disabled = false;
+      submit.textContent = 'Confirmar alteração';
+      currentInput.disabled = false;
+      newInput.disabled = false;
+      return;
+    }
+
+    const changedOldSlug = data.old_slug || currentSlug;
+    const changedNewSlug = data.new_slug || newSlug;
     d.close();
-    Admin.toast(data?.changed === false
-      ? `A loja já utiliza @${newSlug}. Nenhuma alteração foi necessária.`
-      : `@${currentSlug} foi alterado para @${newSlug}. Notificação oficial enviada ao proprietário.`);
-    if (typeof reload === 'function') reload();
+    Admin.toast(data.changed === false
+      ? `A loja já utiliza @${changedNewSlug}. Nenhuma alteração foi necessária.`
+      : `@${changedOldSlug} foi alterado para @${changedNewSlug}. Notificação oficial enviada ao proprietário.`);
+    if (typeof reload === 'function') await reload();
   }
 
   currentInput.addEventListener('keydown', e => { if (e.key === 'Enter') newInput.focus(); });
