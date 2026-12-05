@@ -96,3 +96,8 @@ dialog textarea,dialog input{width:100%;margin:4px 0}.hist{border-top:1px solid 
 .slug-admin-warning{margin:14px 0;padding:12px 14px;border:1px solid #d9770640;border-radius:14px;background:#d9770610;color:var(--text)}
 .slug-admin-warning strong{color:var(--warn)}
 .slug-admin-warning p{margin:5px 0 0;color:var(--muted);font-size:12.5px}
+
+/* Ação administrativa de alteração do @ na barra de pesquisa de lojas */
+.store-search-bar .store-slug-action{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;white-space:nowrap;min-height:40px}
+.store-search-bar input{min-width:220px;flex:1 1 240px}
+@media(max-width:560px){.store-search-bar .store-slug-action{width:100%}.store-search-bar input{flex-basis:100%;width:100%}}
