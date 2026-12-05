@@ -22,7 +22,12 @@ async function boot() {
 function route() {
   const r = location.hash.slice(1).split('?')[0] || 'dashboard';
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.id === 'n-' + r));
-  ({ dashboard, stores, ...Admin.routes }[r] || dashboard)();
+
+  // A rota principal de Lojas sempre usa o renderizador deste arquivo.
+  // Isso impede que um módulo registrado posteriormente sobrescreva a tela.
+  if (r === 'stores') return stores();
+  const routes = { dashboard, ...Admin.routes };
+  (routes[r] || dashboard)();
 }
 async function dashboard() {
   const v = $('#view'); v.replaceChildren(h('div', { className: 'grid' }, ...Array(6).fill().map(() => h('div', { className: 'skel' }))));
@@ -110,7 +115,7 @@ function openAdminStoreSlugDialog(reload) {
     }
 
     d.close();
-    A.toast(data?.changed === false
+    Admin.toast(data?.changed === false
       ? `A loja já utiliza @${newSlug}. Nenhuma alteração foi necessária.`
       : `@${currentSlug} foi alterado para @${newSlug}. Notificação oficial enviada ao proprietário.`);
     if (typeof reload === 'function') reload();
@@ -139,19 +144,10 @@ async function stores() {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const sel = h('select', {}, ...[['', 'Todos'], ['pendente', 'Pendentes'], ['ativa', 'Ativas'], ['suspensa', 'Suspensas'], ['rejeitada', 'Rejeitadas']].map(([v, t]) => h('option', { value: v, textContent: t })));
   sel.value = q.get('s') ?? 'pendente';
-  const inp = h('input', { placeholder: 'Nome, slug, e-mail ou cidade' }), box = h('div', { className: 'tbl' });
-  // Exibe a ação junto à pesquisa para qualquer membro com acesso à seção.
-  // Somente Gerentes conseguem concluí-la: admin_change_store_slug valida
-  // o cargo novamente no banco e rejeita chamadas de Funcionários.
-  const barItems = [sel, inp, h('button', {
-    className: 'btn',
-    type: 'button',
-    textContent: 'Alterar @ da loja',
-    title: 'Ação administrativa — disponível somente para Gerentes',
-    onclick: () => openAdminStoreSlugDialog(load)
-  })];
-  $('#view').replaceChildren(h('h1', { textContent: 'Lojas' }), h('div', { className: 'bar' }, ...barItems), box);
-  let t; const load = async () => {
+  const inp = h('input', { placeholder: 'Nome, slug, e-mail ou cidade', 'aria-label': 'Pesquisar lojas' });
+  const box = h('div', { className: 'tbl' });
+  let t;
+  const load = async () => {
     box.replaceChildren(h('div', { className: 'skel' }));
     const { data, error } = await sb.rpc('admin_list_stores', { p_status: sel.value || null, p_search: inp.value, p_limit: 50, p_offset: 0 });
     if (error) return box.replaceChildren(h('p', { className: 'err', textContent: errMsg(error) }));
@@ -160,7 +156,24 @@ async function stores() {
       ...data.rows.map(s => { const r = h('tr', { className: 'row' }, h('td', { textContent: s.nome_loja || '—' }), h('td', { textContent: s.status || 'pendente' }),
         h('td', { textContent: [s.cidade, s.estado].filter(Boolean).join('/') }), h('td', { textContent: (s.criado_em || '').slice(0, 10) })); r.onclick = () => detail(s, load); return r; })));
   };
-  sel.onchange = load; inp.oninput = () => { clearTimeout(t); t = setTimeout(load, 350); }; load();
+
+  // A ação é montada explicitamente ao lado da pesquisa e nunca depende
+  // do cargo retornado ao navegador. A RPC valida Gerente no PostgreSQL.
+  const changeSlugButton = h('button', {
+    className: 'btn store-slug-action',
+    type: 'button',
+    textContent: 'Alterar @ da loja',
+    title: 'Alterar o nome de usuário de uma loja (somente Gerentes)',
+    'aria-label': 'Alterar @ da loja',
+    onclick: () => openAdminStoreSlugDialog(load)
+  });
+  changeSlugButton.hidden = false;
+
+  const toolbar = h('div', { className: 'bar store-search-bar' }, sel, inp, changeSlugButton);
+  $('#view').replaceChildren(h('h1', { textContent: 'Lojas' }), toolbar, box);
+  sel.onchange = load;
+  inp.oninput = () => { clearTimeout(t); t = setTimeout(load, 350); };
+  load();
 }
 function detail(s, reload) {
   const d = $('#dlg'), why = h('textarea', { rows: 2, placeholder: 'Motivo (obrigatório para rejeitar/suspender)', style: 'width:100%' }), msg = h('p', { className: 'err' });
