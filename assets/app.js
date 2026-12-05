@@ -125,10 +125,17 @@ function openAdminStoreSlugDialog(reload) {
       return;
     }
 
-    // Não presumir sucesso apenas porque a chamada RPC não retornou `error`.
-    // A função SQL deve confirmar explicitamente success=true.
-    if (!data || data.success !== true) {
-      msg.textContent = data?.message || 'O Supabase não confirmou a alteração do @. Nenhuma confirmação foi exibida.';
+    // Exige confirmação emitida pelo SQL somente depois de reler o slug
+    // persistido. Respostas antigas da RPC não podem gerar falso sucesso.
+    const persistedSlug = normalizeAdminStoreSlug(data?.persisted_slug);
+    const persistenceConfirmed = data?.persistence_verified === true
+      && persistedSlug === newSlug;
+    const notificationConfirmed = data?.notification_sent === true;
+    if (!data || data.success !== true || data.changed !== true
+        || !persistenceConfirmed || !notificationConfirmed) {
+      msg.style.whiteSpace = 'pre-wrap';
+      msg.textContent = data?.message
+        || 'O banco não confirmou a gravação do novo @ e da notificação. Nenhuma mensagem de sucesso foi exibida. Reaplique a migração SQL de correção.';
       submit.disabled = false;
       submit.textContent = 'Confirmar alteração';
       currentInput.disabled = false;
@@ -138,6 +145,15 @@ function openAdminStoreSlugDialog(reload) {
 
     const changedOldSlug = data.old_slug || currentSlug;
     const changedNewSlug = data.new_slug || newSlug;
+    if (normalizeAdminStoreSlug(changedNewSlug) !== persistedSlug) {
+      msg.style.whiteSpace = 'pre-wrap';
+      msg.textContent = 'O slug retornado pelo banco não corresponde ao slug solicitado. A operação não será apresentada como concluída.';
+      submit.disabled = false;
+      submit.textContent = 'Confirmar alteração';
+      currentInput.disabled = false;
+      newInput.disabled = false;
+      return;
+    }
     d.close();
     Admin.toast(data.changed === false
       ? `A loja já utiliza @${changedNewSlug}. Nenhuma alteração foi necessária.`
