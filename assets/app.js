@@ -55,8 +55,9 @@ function adminStoreSlugError(error) {
   return key ? known[key] : errMsg(error);
 }
 function openAdminStoreSlugDialog(reload) {
-  if (me?.role !== 'admin') return;
-
+  // A interface não bloqueia a abertura pelo valor de `me.role`, pois o
+  // formato retornado por admin_claim_session pode variar entre versões.
+  // A autorização real é sempre validada no PostgreSQL pela RPC.
   const d = $('#dlg');
   const currentInput = h('input', { type: 'text', autocomplete: 'off', spellcheck: false, placeholder: 'Ex.: loja-atual' });
   const newInput = h('input', { type: 'text', autocomplete: 'off', spellcheck: false, placeholder: 'Ex.: novo-nome', maxlength: 41 });
@@ -139,8 +140,16 @@ async function stores() {
   const sel = h('select', {}, ...[['', 'Todos'], ['pendente', 'Pendentes'], ['ativa', 'Ativas'], ['suspensa', 'Suspensas'], ['rejeitada', 'Rejeitadas']].map(([v, t]) => h('option', { value: v, textContent: t })));
   sel.value = q.get('s') ?? 'pendente';
   const inp = h('input', { placeholder: 'Nome, slug, e-mail ou cidade' }), box = h('div', { className: 'tbl' });
-  const barItems = [sel, inp];
-  if (me?.role === 'admin') barItems.push(h('button', { className: 'btn', textContent: 'Alterar @ da loja', onclick: () => openAdminStoreSlugDialog(load) }));
+  // Exibe a ação junto à pesquisa para qualquer membro com acesso à seção.
+  // Somente Gerentes conseguem concluí-la: admin_change_store_slug valida
+  // o cargo novamente no banco e rejeita chamadas de Funcionários.
+  const barItems = [sel, inp, h('button', {
+    className: 'btn',
+    type: 'button',
+    textContent: 'Alterar @ da loja',
+    title: 'Ação administrativa — disponível somente para Gerentes',
+    onclick: () => openAdminStoreSlugDialog(load)
+  })];
   $('#view').replaceChildren(h('h1', { textContent: 'Lojas' }), h('div', { className: 'bar' }, ...barItems), box);
   let t; const load = async () => {
     box.replaceChildren(h('div', { className: 'skel' }));
