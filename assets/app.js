@@ -30,37 +30,14 @@ function route() {
   (routes[r] || dashboard)();
 }
 async function dashboard() {
-  const v = $('#view');
-  v.replaceChildren(h('div', { className: 'grid' }, ...Array(6).fill().map(() => h('div', { className: 'skel' }))));
+  const v = $('#view'); v.replaceChildren(h('div', { className: 'grid' }, ...Array(6).fill().map(() => h('div', { className: 'skel' }))));
   const { data, error } = await sb.rpc('admin_dashboard_counts');
   if (error) return v.replaceChildren(h('p', { className: 'err', textContent: errMsg(error) }));
-
-  // A RPC de contadores pode não incluir produtos ativos em versões antigas.
-  // Nesse caso, reutiliza a mesma listagem administrativa para obter o total
-  // filtrado por status, sem carregar todos os produtos no navegador.
-  let productsActive = data.products_active;
-  if (productsActive == null && Admin.can('products.view')) {
-    const { data: productCounts, error: productCountError } = await sb.rpc('admin_list', {
-      p_kind: 'products',
-      p_status: 'active',
-      p_search: '',
-      p_limit: 1,
-      p_offset: 0
-    });
-    productsActive = productCountError ? '—' : (productCounts?.total ?? 0);
-  }
-  if (productsActive == null) productsActive = '—';
-
-  // Produtos Ativos fica imediatamente antes de Produtos Pausados, mantendo
-  // a ordem de leitura solicitada no grid do Dashboard.
   const cards = [['users', 'Usuários', '#users'], ['users_paused', 'Contas pausadas', '#users?s=paused'], ['stores_pending', 'Lojas pendentes', '#stores?s=pendente'],
-    ['stores_active', 'Lojas ativas', '#stores?s=ativa'], ['stores_suspended', 'Suspensas/rejeitadas', '#stores?s=suspensa'],
-    ['products_active', 'Produtos Ativos', '#products?s=active', productsActive], ['products_paused', 'Produtos pausados', '#products?s=paused'],
+    ['stores_active', 'Lojas ativas', '#stores?s=ativa'], ['stores_suspended', 'Suspensas/rejeitadas', '#stores?s=suspensa'], ['products_paused', 'Produtos pausados', '#products?s=paused'],
     ['product_reports_open', 'Denúncias abertas', '#reports?s=pending'], ['feedback_open', 'Feedbacks abertos', '#feedback?s=pending'], ['payouts_requested', 'Saques pendentes', '#payouts?s=requested']];
-  v.replaceChildren(h('div', { className: 'grid' }, ...cards.map(([k, l, href, count]) =>
-    h('a', { className: 'card', href: href || undefined },
-      h('b', { textContent: String(count ?? data[k] ?? 0) }),
-      h('span', { textContent: l })))));
+  v.replaceChildren(h('div', { className: 'grid' }, ...cards.map(([k, l, href]) =>
+    h('a', { className: 'card', href: href || undefined }, h('b', { textContent: String(data[k] ?? 0) }), h('span', { textContent: l })))));
   Admin.afterDashboard && Admin.afterDashboard(v);
 }
 function normalizeAdminStoreSlug(value) {
@@ -270,10 +247,39 @@ async function stores() {
 }
 function detail(s, reload) {
   const d = $('#dlg'), why = h('textarea', { rows: 2, placeholder: 'Motivo (obrigatório para rejeitar/suspender)', style: 'width:100%' }), msg = h('p', { className: 'err' });
-  const act = (label, st, bad) => h('button', { className: 'btn' + (bad ? ' bad' : ''), textContent: label, onclick: async () => {
-    const { error } = await sb.rpc('admin_set_store_status', { p_loja: s.id, p_new: st, p_reason: why.value });
-    if (error) return msg.textContent = error.message === 'reason_required' ? 'Informe o motivo (mín. 5 caracteres).' : errMsg(error);
-    d.close(); reload(); } });
+  const act = (label, st, bad) => {
+    const button = h('button', { className: 'btn' + (bad ? ' bad' : ''), textContent: label });
+    button.onclick = async () => {
+      msg.textContent = '';
+      button.disabled = true;
+      button.textContent = 'Salvando…';
+      let response;
+      try {
+        response = await sb.rpc('admin_set_store_status', { p_loja: s.id, p_new: st, p_reason: why.value });
+      } catch (error) {
+        response = { error };
+      }
+      const { data, error } = response || {};
+      if (error) {
+        button.disabled = false;
+        button.textContent = label;
+        msg.textContent = error.message === 'reason_required' ? 'Informe o motivo (mín. 5 caracteres).' : errMsg(error);
+        return;
+      }
+      // A RPC precisa confirmar o status efetivamente persistido. Respostas
+      // antigas/incompletas não podem fechar o modal como se fossem sucesso.
+      if (data?.ok !== true || data?.status !== st) {
+        button.disabled = false;
+        button.textContent = label;
+        msg.textContent = 'O banco não confirmou a atualização do status. Nenhuma confirmação foi exibida.';
+        return;
+      }
+      d.close();
+      await reload();
+      Admin.toast?.(st === 'suspensa' ? 'Loja suspensa com sucesso.' : st === 'rejeitada' ? 'Loja rejeitada com sucesso.' : 'Loja aprovada com sucesso.');
+    };
+    return button;
+  };
   const cur = s.status || 'pendente', btns = [];
   if (cur !== 'ativa' && cur !== 'active') btns.push(act('Aprovar', 'ativa'));
   if (cur === 'ativa' || cur === 'active') btns.push(act('Suspender', 'suspensa', 1)); else if (cur !== 'rejeitada') btns.push(act('Rejeitar', 'rejeitada', 1));
