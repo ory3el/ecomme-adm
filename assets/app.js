@@ -35,12 +35,113 @@ async function dashboard() {
     h('a', { className: 'card', href: href || undefined }, h('b', { textContent: String(data[k] ?? 0) }), h('span', { textContent: l })))));
   Admin.afterDashboard && Admin.afterDashboard(v);
 }
+function normalizeAdminStoreSlug(value) {
+  return String(value ?? '').trim().replace(/^@+/, '').toLowerCase();
+}
+function adminStoreSlugError(error) {
+  const message = String(error?.message || error || '');
+  const known = {
+    forbidden: 'Apenas Gerentes podem alterar o @ de uma loja.',
+    AUTH_REQUIRED: 'Sua sessão expirou. Entre novamente no painel.',
+    STORE_CURRENT_SLUG_REQUIRED: 'Informe o @ atual da loja.',
+    STORE_NOT_FOUND: 'Não foi encontrada uma loja com esse @ atual.',
+    STORE_OWNER_NOT_FOUND: 'A loja não possui um proprietário válido para receber a notificação.',
+    STORE_SLUG_INVALID: 'O novo @ é inválido. Use de 3 a 40 caracteres, com letras minúsculas, números e hífens entre palavras.',
+    STORE_SLUG_RESERVED: 'Esse @ é reservado pela Ecomme e não pode ser utilizado.',
+    STORE_SLUG_UNAVAILABLE: 'Esse @ já está em uso ou reservado por outra loja.',
+    STORE_SLUG_SAME: 'O novo @ precisa ser diferente do atual.'
+  };
+  const key = Object.keys(known).find(code => message.includes(code));
+  return key ? known[key] : errMsg(error);
+}
+function openAdminStoreSlugDialog(reload) {
+  if (me?.role !== 'admin') return;
+
+  const d = $('#dlg');
+  const currentInput = h('input', { type: 'text', autocomplete: 'off', spellcheck: false, placeholder: 'Ex.: loja-atual' });
+  const newInput = h('input', { type: 'text', autocomplete: 'off', spellcheck: false, placeholder: 'Ex.: novo-nome', maxlength: 41 });
+  const preview = h('p', { className: 'muted slug-preview', textContent: 'O novo @ da loja aparecerá aqui.' });
+  const msg = h('p', { className: 'err', role: 'status', 'aria-live': 'polite' });
+  const cancel = h('button', { className: 'ghost', textContent: 'Cancelar', onclick: () => d.close() });
+  const submit = h('button', { className: 'btn', textContent: 'Confirmar alteração', onclick: changeSlug });
+  const field = (label, input, hint) => h('label', { className: 'slug-field' },
+    h('span', { textContent: label }), input,
+    ...(hint ? [h('small', { className: 'muted', textContent: hint })] : []));
+
+  function updatePreview() {
+    const slug = normalizeAdminStoreSlug(newInput.value);
+    preview.textContent = slug ? `Novo identificador: @${slug}` : 'O novo @ da loja aparecerá aqui.';
+  }
+  async function changeSlug() {
+    const currentSlug = normalizeAdminStoreSlug(currentInput.value);
+    const newSlug = normalizeAdminStoreSlug(newInput.value);
+    msg.textContent = '';
+
+    if (!currentSlug) { msg.textContent = 'Informe o @ atual da loja.'; currentInput.focus(); return; }
+    if (!newSlug) { msg.textContent = 'Informe o novo @ da loja.'; newInput.focus(); return; }
+    if (newSlug.length < 3 || newSlug.length > 40 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(newSlug)) {
+      msg.textContent = 'O novo @ deve ter de 3 a 40 caracteres: letras minúsculas, números e hífens entre palavras.';
+      newInput.focus(); return;
+    }
+    if (currentSlug === newSlug) { msg.textContent = 'O novo @ precisa ser diferente do atual.'; newInput.focus(); return; }
+
+    submit.disabled = true;
+    submit.textContent = 'Alterando…';
+    currentInput.disabled = true;
+    newInput.disabled = true;
+    let response;
+    try {
+      response = await sb.rpc('admin_change_store_slug', {
+        p_current_slug: currentSlug,
+        p_new_slug: newSlug
+      });
+    } catch (error) {
+      response = { error };
+    }
+    const { data, error } = response || {};
+    if (error) {
+      msg.textContent = adminStoreSlugError(error);
+      submit.disabled = false;
+      submit.textContent = 'Confirmar alteração';
+      currentInput.disabled = false;
+      newInput.disabled = false;
+      return;
+    }
+
+    d.close();
+    A.toast(data?.changed === false
+      ? `A loja já utiliza @${newSlug}. Nenhuma alteração foi necessária.`
+      : `@${currentSlug} foi alterado para @${newSlug}. Notificação oficial enviada ao proprietário.`);
+    if (typeof reload === 'function') reload();
+  }
+
+  currentInput.addEventListener('keydown', e => { if (e.key === 'Enter') newInput.focus(); });
+  newInput.addEventListener('input', updatePreview);
+  newInput.addEventListener('keydown', e => { if (e.key === 'Enter') changeSlug(); });
+  d.replaceChildren(
+    h('h2', { textContent: 'Alterar @ de uma loja' }),
+    h('p', { className: 'muted', textContent: 'Informe o nome de usuário atual da loja e, em seguida, o novo identificador que será utilizado no endereço público.' }),
+    field('@ atual da loja', currentInput, 'Digite apenas o slug. Também aceitamos o símbolo @ no início.'),
+    field('Novo @ da loja', newInput, 'De 3 a 40 caracteres. Use letras minúsculas, números e hífens.'),
+    preview,
+    h('div', { className: 'slug-admin-warning' },
+      h('strong', { textContent: 'Atenção: esta ação é imediata.' }),
+      h('p', { textContent: 'O @ anterior ficará reservado por 14 dias. O proprietário receberá uma notificação interna oficial da Ecomme, e uma nova alteração pelo painel da loja ficará bloqueada por 14 dias.' })),
+    msg,
+    h('div', { className: 'bar' }, submit, cancel)
+  );
+  d.showModal();
+  currentInput.focus();
+}
+
 async function stores() {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const sel = h('select', {}, ...[['', 'Todos'], ['pendente', 'Pendentes'], ['ativa', 'Ativas'], ['suspensa', 'Suspensas'], ['rejeitada', 'Rejeitadas']].map(([v, t]) => h('option', { value: v, textContent: t })));
   sel.value = q.get('s') ?? 'pendente';
   const inp = h('input', { placeholder: 'Nome, slug, e-mail ou cidade' }), box = h('div', { className: 'tbl' });
-  $('#view').replaceChildren(h('div', { className: 'bar' }, sel, inp), box);
+  const barItems = [sel, inp];
+  if (me?.role === 'admin') barItems.push(h('button', { className: 'btn', textContent: 'Alterar @ da loja', onclick: () => openAdminStoreSlugDialog(load) }));
+  $('#view').replaceChildren(h('h1', { textContent: 'Lojas' }), h('div', { className: 'bar' }, ...barItems), box);
   let t; const load = async () => {
     box.replaceChildren(h('div', { className: 'skel' }));
     const { data, error } = await sb.rpc('admin_list_stores', { p_status: sel.value || null, p_search: inp.value, p_limit: 50, p_offset: 0 });
