@@ -2,6 +2,7 @@
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--blue:#2563EB;--bg:#070D1B;--text:#E6EEFF;--muted:#8FA3C7;--glass:rgba(20,32,60,.58);--edge:rgba(255,255,255,.1);--line:rgba(120,160,255,.16);--sh:0 14px 40px rgba(0,0,0,.45);--hi:rgba(255,255,255,.08)}}
 :root[data-theme=dark]{--blue:#2563EB;--bg:#070D1B;--text:#E6EEFF;--muted:#8FA3C7;--glass:rgba(20,32,60,.58);--edge:rgba(255,255,255,.1);--line:rgba(120,160,255,.16);--sh:0 14px 40px rgba(0,0,0,.45);--hi:rgba(255,255,255,.08)}
 *{box-sizing:border-box}[hidden]{display:none!important}
+* { -webkit-tap-highlight-color: transparent; }
 body{margin:0;font:14.5px/1.5 Sora,system-ui,sans-serif;color:var(--text);background:radial-gradient(900px 520px at 6% -6%,#4287f538,transparent 60%),radial-gradient(700px 480px at 100% 8%,#7db4ff2e,transparent 60%),var(--bg);background-attachment:fixed}
 h1{font-size:22px;margin:0 0 14px;letter-spacing:-.02em}h2{margin:0 0 12px}
 .card,aside,dialog,.toast{background:var(--glass);backdrop-filter:blur(22px) saturate(1.7);-webkit-backdrop-filter:blur(22px) saturate(1.7);border:1px solid var(--edge);box-shadow:var(--sh),inset 0 1px 0 var(--hi)}
