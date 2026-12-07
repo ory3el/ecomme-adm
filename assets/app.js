@@ -30,14 +30,59 @@ function route() {
   (routes[r] || dashboard)();
 }
 async function dashboard() {
-  const v = $('#view'); v.replaceChildren(h('div', { className: 'grid' }, ...Array(6).fill().map(() => h('div', { className: 'skel' }))));
-  const { data, error } = await sb.rpc('admin_dashboard_counts');
+  const v = $('#view');
+  v.replaceChildren(h('div', { className: 'grid' }, ...Array(10).fill().map(() => h('div', { className: 'skel' }))));
+
+  // Mantém os indicadores gerais na RPC do Dashboard e consulta o total de
+  // produtos ativos pela mesma RPC/filtro usado na listagem de Produtos.
+  // p_limit: 1 evita carregar a lista inteira; data.total contém a contagem.
+  const canViewProducts = Admin.can('products.view');
+  const [{ data, error }, activeProductsResult] = await Promise.all([
+    sb.rpc('admin_dashboard_counts'),
+    canViewProducts
+      ? sb.rpc('admin_list', {
+          p_kind: 'products',
+          p_status: 'active',
+          p_search: '',
+          p_limit: 1,
+          p_offset: 0
+        })
+      : Promise.resolve({ data: null, error: null })
+  ]);
+  const { data: activeProductsData, error: activeProductsError } = activeProductsResult;
+
   if (error) return v.replaceChildren(h('p', { className: 'err', textContent: errMsg(error) }));
-  const cards = [['users', 'Usuários', '#users'], ['users_paused', 'Contas pausadas', '#users?s=paused'], ['stores_pending', 'Lojas pendentes', '#stores?s=pendente'],
-    ['stores_active', 'Lojas ativas', '#stores?s=ativa'], ['stores_suspended', 'Suspensas/rejeitadas', '#stores?s=suspensa'], ['products_paused', 'Produtos pausados', '#products?s=paused'],
-    ['product_reports_open', 'Denúncias abertas', '#reports?s=pending'], ['feedback_open', 'Feedbacks abertos', '#feedback?s=pending'], ['payouts_requested', 'Saques pendentes', '#payouts?s=requested']];
-  v.replaceChildren(h('div', { className: 'grid' }, ...cards.map(([k, l, href]) =>
-    h('a', { className: 'card', href: href || undefined }, h('b', { textContent: String(data[k] ?? 0) }), h('span', { textContent: l })))));
+
+  const activeProductsCount = !canViewProducts || activeProductsError
+    ? '—'
+    : String(activeProductsData?.total ?? 0);
+  const cards = [
+    ['users', 'Usuários', '#users'],
+    ['users_paused', 'Contas pausadas', '#users?s=paused'],
+    ['stores_pending', 'Lojas pendentes', '#stores?s=pendente'],
+    ['stores_active', 'Lojas ativas', '#stores?s=ativa'],
+    ['stores_suspended', 'Suspensas/rejeitadas', '#stores?s=suspensa'],
+    ['products_active', 'Produtos Ativos', '#products?s=active', activeProductsCount],
+    ['products_paused', 'Produtos Pausados', '#products?s=paused'],
+    ['product_reports_open', 'Denúncias abertas', '#reports?s=pending'],
+    ['feedback_open', 'Feedbacks abertos', '#feedback?s=pending'],
+    ['payouts_requested', 'Saques pendentes', '#payouts?s=requested']
+  ];
+
+  v.replaceChildren(h('div', { className: 'grid' }, ...cards.map(([key, label, href, value]) =>
+    h('a', { className: 'card', href },
+      h('b', { textContent: value ?? String(data[key] ?? 0) }),
+      h('span', { textContent: label })
+    )
+  )));
+
+  if (activeProductsError) {
+    v.append(h('p', {
+      className: 'muted',
+      textContent: `Não foi possível carregar a contagem de Produtos Ativos: ${errMsg(activeProductsError)}`
+    }));
+  }
+
   Admin.afterDashboard && Admin.afterDashboard(v);
 }
 function normalizeAdminStoreSlug(value) {
