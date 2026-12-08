@@ -718,3 +718,16 @@ dialog textarea,dialog input {
     color: #1e40af;
     background: linear-gradient(180deg, #eff6ff, #bfdbfe);
 }
+
+.store-list-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+}
+
+.store-list-name .store-verified-check {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 18px;
+}
