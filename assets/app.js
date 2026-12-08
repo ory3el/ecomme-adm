@@ -231,6 +231,7 @@ async function stores() {
   sel.value = q.get('s') ?? 'pendente';
   const inp = h('input', { placeholder: 'Nome, slug, e-mail ou cidade', 'aria-label': 'Pesquisar lojas' });
   const box = h('div', { className: 'tbl' });
+  const verifiedCache = new Map();
   let t;
   const load = async () => {
     box.replaceChildren(h('div', { className: 'skel' }));
@@ -267,9 +268,51 @@ async function stores() {
     uniqueRows.sort((a, b) => new Date(b.criado_em || 0).getTime() - new Date(a.criado_em || 0).getTime());
 
     if (!uniqueRows.length) return box.replaceChildren(h('p', { className: 'muted', textContent: 'Nenhuma loja encontrada.' }));
+
+    // Algumas versões da RPC admin_list_stores ainda não incluem a coluna
+    // verified no JSON retornado. Usa o valor da lista quando existir e, como
+    // fallback, consulta a RPC protegida em pequenos lotes para cada loja.
+    const renderedStores = uniqueRows.slice(0, 50).map(s => {
+      const storeId = String(s.id ?? s.loja_id ?? '');
+      const name = h('span', { className: 'store-list-name' }, h('span', { textContent: s.nome_loja || '—' }));
+      const listValue = typeof s.verified === 'boolean' ? s.verified : null;
+      const cachedValue = storeId && verifiedCache.has(storeId) ? verifiedCache.get(storeId) : null;
+      const currentValue = listValue !== null ? listValue : cachedValue;
+      if (storeId && listValue !== null) verifiedCache.set(storeId, listValue);
+      s.verified = currentValue;
+      if (currentValue === true) name.append(createStoreVerifiedCheck());
+
+      const r = h('tr', { className: 'row' },
+        h('td', {}, name),
+        h('td', { textContent: s.status || 'pendente' }),
+        h('td', { textContent: [s.cidade, s.estado].filter(Boolean).join('/') }),
+        h('td', { textContent: (s.criado_em || '').slice(0, 10) })
+      );
+      r.onclick = () => detail(s, load, (id, value) => verifiedCache.set(String(id), value));
+      return { store: s, storeId, name, row: r, known: currentValue !== null };
+    });
+
     box.replaceChildren(h('table', {}, h('tr', {}, ...['Loja', 'Status', 'Cidade', 'Cadastro'].map(x => h('th', { textContent: x }))),
-      ...uniqueRows.slice(0, 50).map(s => { const r = h('tr', { className: 'row' }, h('td', { textContent: s.nome_loja || '—' }), h('td', { textContent: s.status || 'pendente' }),
-        h('td', { textContent: [s.cidade, s.estado].filter(Boolean).join('/') }), h('td', { textContent: (s.criado_em || '').slice(0, 10) })); r.onclick = () => detail(s, load); return r; })));
+      ...renderedStores.map(item => item.row)));
+
+    // Atualiza os selos sem atrasar a exibição da tabela. Limita a oito RPCs
+    // simultâneas para não sobrecarregar o Supabase quando houver 50 lojas.
+    const pendingVerification = renderedStores.filter(item => !item.known && item.storeId);
+    for (let i = 0; i < pendingVerification.length; i += 8) {
+      await Promise.all(pendingVerification.slice(i, i + 8).map(async item => {
+        try {
+          const { data, error } = await sb.rpc('admin_get_store_verified', { p_loja: item.storeId });
+          if (error || data?.ok !== true || typeof data.verified !== 'boolean') return;
+          item.store.verified = data.verified;
+          verifiedCache.set(item.storeId, data.verified);
+          if (data.verified && box.contains(item.name) && !item.name.querySelector('.store-verified-check')) {
+            item.name.append(createStoreVerifiedCheck());
+          }
+        } catch (_) {
+          // A ausência de resposta não deve gerar um selo falso.
+        }
+      }));
+    }
   };
 
   // A ação é montada explicitamente ao lado da pesquisa e nunca depende
@@ -324,7 +367,7 @@ function createStoreVerifiedCheck() {
   svg.append(circle, check);
   return svg;
 }
-async function detail(s, reload) {
+async function detail(s, reload, onVerifiedChange) {
   const d = $('#dlg'), why = h('textarea', { rows: 2, placeholder: 'Motivo (obrigatório para rejeitar/suspender)', style: 'width:100%' }), msg = h('p', { className: 'err', role: 'status', 'aria-live': 'polite' });
   const storeName = s.nome_loja || 'Loja';
   const title = h('h2', { className: 'store-detail-title' }, document.createTextNode(storeName));
@@ -373,6 +416,7 @@ async function detail(s, reload) {
     }
     verified = nextValue;
     s.verified = nextValue;
+    if (typeof onVerifiedChange === 'function') onVerifiedChange(s.id, nextValue);
     renderVerifiedState();
     await reload();
     Admin.toast?.(verified ? 'Loja verificada com sucesso.' : 'Verificação removida da loja.');
