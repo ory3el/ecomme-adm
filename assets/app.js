@@ -290,8 +290,94 @@ async function stores() {
   inp.oninput = () => { clearTimeout(t); t = setTimeout(load, 350); };
   load();
 }
-function detail(s, reload) {
-  const d = $('#dlg'), why = h('textarea', { rows: 2, placeholder: 'Motivo (obrigatório para rejeitar/suspender)', style: 'width:100%' }), msg = h('p', { className: 'err' });
+function adminStoreVerificationError(error) {
+  const message = String(error?.message || error || 'Erro desconhecido.');
+  if (message.includes('forbidden')) return 'Você não tem permissão para alterar a verificação desta loja.';
+  if (message.includes('not_found')) return 'A loja não foi encontrada.';
+  const parts = [];
+  if (error?.code) parts.push(`Código: ${error.code}`);
+  parts.push(message);
+  if (error?.details) parts.push(`Detalhes: ${error.details}`);
+  if (error?.hint) parts.push(`Dica: ${error.hint}`);
+  return parts.join('\n');
+}
+function createStoreVerifiedCheck() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'store-verified-check');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'Loja verificada');
+  svg.setAttribute('focusable', 'false');
+  const circle = document.createElementNS(ns, 'circle');
+  circle.setAttribute('cx', '12');
+  circle.setAttribute('cy', '12');
+  circle.setAttribute('r', '11');
+  circle.setAttribute('fill', '#60A5FA');
+  const check = document.createElementNS(ns, 'path');
+  check.setAttribute('d', 'm6.8 12.2 3.3 3.2 7.1-7.1');
+  check.setAttribute('fill', 'none');
+  check.setAttribute('stroke', '#fff');
+  check.setAttribute('stroke-width', '2.2');
+  check.setAttribute('stroke-linecap', 'round');
+  check.setAttribute('stroke-linejoin', 'round');
+  svg.append(circle, check);
+  return svg;
+}
+async function detail(s, reload) {
+  const d = $('#dlg'), why = h('textarea', { rows: 2, placeholder: 'Motivo (obrigatório para rejeitar/suspender)', style: 'width:100%' }), msg = h('p', { className: 'err', role: 'status', 'aria-live': 'polite' });
+  const storeName = s.nome_loja || 'Loja';
+  const title = h('h2', { className: 'store-detail-title' }, document.createTextNode(storeName));
+  const verifiedValue = h('span', { textContent: 'Carregando…' });
+  let verified = false;
+  let verificationLoaded = false;
+  const verifiedButton = h('button', {
+    className: 'btn store-verified-action',
+    type: 'button',
+    textContent: 'Carregando verificação…',
+    disabled: true,
+    onclick: toggleVerified
+  });
+  const renderVerifiedState = () => {
+    title.replaceChildren(document.createTextNode(storeName));
+    if (verified) title.append(createStoreVerifiedCheck());
+    verifiedValue.textContent = verified ? 'Sim' : 'Não';
+    verifiedButton.textContent = verified ? 'Remover Verificado' : 'Adicionar Verificado';
+    verifiedButton.classList.toggle('is-verified', verified);
+    verifiedButton.disabled = !verificationLoaded || !Admin.can('stores.approve');
+  };
+  async function toggleVerified() {
+    if (!verificationLoaded || !Admin.can('stores.approve')) return;
+    const nextValue = !verified;
+    msg.textContent = '';
+    verifiedButton.disabled = true;
+    verifiedButton.textContent = nextValue ? 'Adicionando…' : 'Removendo…';
+    let response;
+    try {
+      response = await sb.rpc('admin_set_store_verified', { p_loja: s.id, p_verified: nextValue });
+    } catch (error) {
+      response = { error };
+    }
+    const { data, error } = response || {};
+    if (error) {
+      msg.style.whiteSpace = 'pre-wrap';
+      msg.textContent = adminStoreVerificationError(error);
+      renderVerifiedState();
+      return;
+    }
+    if (data?.ok !== true || data?.verified !== nextValue || data?.persisted_verified !== nextValue) {
+      msg.style.whiteSpace = 'pre-wrap';
+      msg.textContent = data?.message || 'O Supabase não confirmou a gravação do campo verified. A alteração não será apresentada como concluída.';
+      renderVerifiedState();
+      return;
+    }
+    verified = nextValue;
+    s.verified = nextValue;
+    renderVerifiedState();
+    await reload();
+    Admin.toast?.(verified ? 'Loja verificada com sucesso.' : 'Verificação removida da loja.');
+  }
+
   const act = (label, st, bad) => {
     const button = h('button', { className: 'btn' + (bad ? ' bad' : ''), textContent: label });
     button.onclick = async () => {
@@ -311,8 +397,6 @@ function detail(s, reload) {
         msg.textContent = error.message === 'reason_required' ? 'Informe o motivo (mín. 5 caracteres).' : errMsg(error);
         return;
       }
-      // A RPC precisa confirmar o status efetivamente persistido. Respostas
-      // antigas/incompletas não podem fechar o modal como se fossem sucesso.
       if (data?.ok !== true || data?.status !== st) {
         button.disabled = false;
         button.textContent = label;
@@ -326,12 +410,32 @@ function detail(s, reload) {
     return button;
   };
   const cur = s.status || 'pendente', btns = [];
+  if (Admin.can('stores.approve')) btns.push(verifiedButton);
   if (cur !== 'ativa' && cur !== 'active') btns.push(act('Aprovar', 'ativa'));
   if (cur === 'ativa' || cur === 'active') btns.push(act('Suspender', 'suspensa', 1)); else if (cur !== 'rejeitada') btns.push(act('Rejeitar', 'rejeitada', 1));
   const f = [['Loja', s.nome_loja], ['Slug', s.slug_url], ['Razão social', s.nome_razao], ['Tipo', s.tipo_pessoa], ['Documento', s.documento], ['E-mail', s.email], ['Telefone', s.telefone],
-    ['Cidade/UF', [s.cidade, s.estado].filter(Boolean).join('/')], ['Categoria', s.categoria], ['Status', cur], ['Dono (user_id)', s.user_id]];
-  d.replaceChildren(h('h2', { textContent: s.nome_loja || 'Loja' }), h('dl', {}, ...f.flatMap(([k, v]) => [h('dt', { textContent: k }), h('dd', { textContent: v || '—' })])),
-    why, msg, h('div', { className: 'bar' }, ...btns, h('button', { className: 'ghost', textContent: 'Fechar', onclick: () => d.close() }))); d.showModal();
+    ['Cidade/UF', [s.cidade, s.estado].filter(Boolean).join('/')], ['Categoria', s.categoria], ['Status', cur], ['Verificada', verifiedValue], ['Dono (user_id)', s.user_id]];
+  d.replaceChildren(title, h('dl', {}, ...f.flatMap(([k, v]) => [h('dt', { textContent: k }), h('dd', {}, v instanceof Node ? v : document.createTextNode(v || '—'))])),
+    why, msg, h('div', { className: 'bar store-detail-actions' }, ...btns, h('button', { className: 'ghost', textContent: 'Fechar', onclick: () => d.close() })));
+  d.showModal();
+
+  // Busca o estado real no banco, pois a RPC da listagem pode não retornar
+  // ainda a coluna nova em todas as versões do painel.
+  try {
+    const { data, error } = await sb.rpc('admin_get_store_verified', { p_loja: s.id });
+    if (error) throw error;
+    if (data?.ok !== true || typeof data.verified !== 'boolean') throw new Error('Resposta inválida ao consultar a verificação da loja.');
+    verified = data.verified;
+    s.verified = verified;
+    verificationLoaded = true;
+    renderVerifiedState();
+  } catch (error) {
+    verifiedValue.textContent = 'Indisponível';
+    verifiedButton.textContent = 'Verificação indisponível';
+    verifiedButton.disabled = true;
+    msg.style.whiteSpace = 'pre-wrap';
+    msg.textContent = 'Não foi possível consultar a verificação da loja. Confirme se a migração SQL foi executada.\n' + adminStoreVerificationError(error);
+  }
 }
 $('#btn-google').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin, queryParams: { prompt: 'select_account' } } });
 $('#btn-out').onclick = async () => { await sb.auth.signOut(); location.hash = ''; show('login'); };
