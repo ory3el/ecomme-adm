@@ -682,3 +682,39 @@ dialog textarea,dialog input {
         width: 100%
     }
 }
+
+
+/* Verificação oficial de lojas no modal administrativo */
+.store-detail-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.store-verified-check {
+    width: 20px;
+    height: 20px;
+    flex: 0 0 auto;
+    display: inline-block;
+    vertical-align: middle;
+}
+
+.store-detail-actions {
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.btn.store-verified-action {
+    color: #075985;
+    background: linear-gradient(180deg, #dbeafe, #93c5fd);
+    box-shadow: 0 6px 18px rgba(96, 165, 250, .22), inset 0 1px 0 rgba(255,255,255,.75);
+}
+
+.btn.store-verified-action:hover {
+    background: linear-gradient(180deg, #bfdbfe, #7dd3fc);
+}
+
+.btn.store-verified-action.is-verified {
+    color: #1e40af;
+    background: linear-gradient(180deg, #eff6ff, #bfdbfe);
+}
