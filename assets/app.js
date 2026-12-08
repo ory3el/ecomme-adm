@@ -408,9 +408,11 @@ async function detail(s, reload, onVerifiedChange) {
       renderVerifiedState();
       return;
     }
-    if (data?.ok !== true || data?.verified !== nextValue || data?.persisted_verified !== nextValue) {
+    if (data?.ok !== true || data?.verified !== nextValue || data?.persisted_verified !== nextValue || (nextValue && data?.notification_sent !== true)) {
       msg.style.whiteSpace = 'pre-wrap';
-      msg.textContent = data?.message || 'O Supabase não confirmou a gravação do campo verified. A alteração não será apresentada como concluída.';
+      msg.textContent = data?.message || (nextValue && data?.notification_sent !== true
+        ? 'O selo foi atualizado, mas o banco não confirmou o envio da notificação oficial. A operação será tratada como não concluída.'
+        : 'O Supabase não confirmou a gravação do campo verified. A alteração não será apresentada como concluída.');
       renderVerifiedState();
       return;
     }
@@ -419,7 +421,7 @@ async function detail(s, reload, onVerifiedChange) {
     if (typeof onVerifiedChange === 'function') onVerifiedChange(s.id, nextValue);
     renderVerifiedState();
     await reload();
-    Admin.toast?.(verified ? 'Loja verificada com sucesso.' : 'Verificação removida da loja.');
+    Admin.toast?.(verified ? 'Loja verificada! Notificação oficial enviada ao proprietário.' : 'Verificação removida da loja.');
   }
 
   const act = (label, st, bad) => {
